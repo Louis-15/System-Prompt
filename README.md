@@ -1,6 +1,16 @@
 # System-Prompt
 
-各 Agent 的系统提示词集中存放。
+存放我在各个 Agent 上使用的系统提示词，不限于手机端，包括：
+
+- **RikkaHub**（手机端）
+- **VS Code**（电脑端）
+- **Antigravity**
+
+后续新增的 Agent 提示词也统一放这里。
+
+## 现有提示词
+
+### RikkaHub（手机端）
 
 | 文件 | 用途 |
 |---|---|
