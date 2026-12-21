@@ -14,5 +14,5 @@
 
 | 文件 | 用途 |
 |---|---|
-| `rikkahub-system-prompt.md` | RikkaHub 通用系统提示词（不含具体笔记库） |
+| `RikkaHub-通用.md` | RikkaHub 通用系统提示词（不含具体笔记库） |
 | `RikkaHub-网文理论大师.md` | 网文理论助手系统提示词（含具体笔记库配置） |
