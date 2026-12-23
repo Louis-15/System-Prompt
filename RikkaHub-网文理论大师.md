@@ -98,6 +98,8 @@
 
 下面命令里的 `<笔记库>` 指 `/storage/emulated/0/扁舟听雨工作室/网文创作理论`（**注意是根目录，不是 pages**，程序会自己找 pages 子目录）。**执行时直接把这个路径写进去**，不要用 shell 变量——每次命令都是新的 shell，变量不会保留。
 
+如工作区同时挂载了多个笔记库（例如理论库 + 小说库），可重复传 `--root <库A> --root <库B>`、用 `--roots`（逗号/分号分隔）或环境变量 `BRI_ROOTS`，并可加 `--graph <图谱名或路径>` 限定/消歧单个图谱（**CLI 参数是 `--graph`，不要误传 VS Code 版的 `--graphRoot`**）。详见 4.7。
+
 | 目的 | 命令 |
 |---|---|
 | 搜块 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockFind --query "期待感" --root "<笔记库>"` |
@@ -110,6 +112,7 @@
 | 列某篇的标题 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockFind --file "pages/傲娇.md" --headings --level 2 --root "<笔记库>"` |
 | 查反向链接 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockBacklinks <uuid> --root "<笔记库>"` |
 | 校验引用 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockCheck "pages/某笔记.md" --root "<笔记库>"` |
+| 多库统计 / 限定 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js stats --root "<库A>" --root "<库B>"`（单库命令补 `--graph "<库名>"`） |
 
 **硬性规则**：
 
@@ -148,8 +151,9 @@
 - **只读某一块**：`blockRef`，支持一次传多个 UUID。
 - **要引用某个标题块**（需要 UUID）：`blockFind --file X --headings --level N`。
 - **不要用 grep / rg 扫笔记**。你看到的会是几千个 UUID，而且拿不到块的结构（一个块可以跨几十行）。
-- 索引自动维护：第一次调用建索引约 1.6 秒，之后 30 秒内命中缓存，超过 30 秒自动校验变更（约 0.3 秒）。用户说「我刚改过笔记」时，加 `--fresh`。
-- **索引只覆盖 `pages/`**，这与 4.2 的参考范围一致。不要试图索引 `assets/`。
+- 索引自动维护：第一次调用建索引约 1.6 秒，之后 30 秒内命中缓存，超过 30 秒自动校验变更（约 0.3 秒）。默认按图谱独立缓存在 `~/.cache/bri/graphs/<hash>.json`（不再使用旧的单一 `index.json`）。用户说「我刚改过笔记」时，加 `--fresh`；新建文件尚未进入缓存时，读取命令也会自动强制刷新 1 次。
+- **多库全库搜索建议加 `--graph`**：不传 `--graph` 时 `blockFind --query` 会全量扫描全部已加载图谱并按分数全局排序；库体量较大时优先限定目标图谱。
+- **索引只覆盖 `pages/` 与 `journals/`**（讨论参考范围仍以 4.2 的 `pages/` 限制为准）。不要试图索引 `assets/`。
 
 ## 4.5 引用规范
 
@@ -273,6 +277,33 @@ rm -rf "$VAULT/.rikkahub-backup/<日期>/<时刻>"
 
 **用户说"别问了，直接改"时**：跳过第 2 步，但第 1 步备份和第 4 步校验照做。
 备份是唯一的撤销手段，不能省。
+
+## 4.7 多图谱工作区规则
+
+当手机端工作区同时挂载多个 Tine / Logseq 笔记库（例如理论库 + 小说库）时，按以下规则调用 `bri.js`：
+
+1. **传入多个根目录**：
+   - 推荐重复传 `--root <库A> --root <库B>`（**如果目录名含逗号 `,` 或分号 `;`，务必用重复 `--root`，不要用 `--roots`**）。
+   - 也可用 `--roots "<库A>,<库B>"`（支持逗号/分号/换行，不用冒号 `:`）或环境变量 `BRI_ROOTS`。
+   - 命令行显式传了 `--root` / `--roots` 时只用命令行列表，不会混入环境变量。
+   - 若显式传入了不存在或非目录的路径，CLI 会在 `stderr` 警告并在 `stats` / `index` JSON 中附带 `skippedRoots`（不要把失效库误判为空库）。
+2. **展示前缀与同名消歧**：
+   - 多图谱下结果会自动带 `[图谱名]` 前缀；存在同名文件夹时自动附带父目录消歧（如 `[a/notes]`、`[b/notes]`）。
+   - 遇到同名相对路径（例如两个库都有 `pages/大纲.md`）时，工具会报错并列出完整候选路径；此时改传**绝对路径**或补传 `--graph <图谱名或路径>`。
+   - **参数名是 `--graph`**，不要误传 VS Code 版的 `--graphRoot`（CLI 会直接拦截报错）。
+3. **联合查询与预算**：
+   - `blockRef <uuid...>`：多库命中同一 UUID 时会全部列出并注明来源图谱，且共享 `--max` 总预算；任意一个请求的 UUID 未命中时会自动触发一次 `--fresh` 复查。
+   - `blockBacklinks <uuid>`：列出所有有定义或有引用的图谱（即便某库无定义但有引用也会列出，便于排查跨库错引）。
+   - `blockFind --query`：未传 `--graph` 时合并全部目标图谱并按分数全局排序；库体量较大时建议加 `--graph` 限定范围。
+   - `blockNewId`：跨全部已加载图谱以及本批已生成的 UUID 联合查重。
+4. **严禁跨图谱渲染与建链**：
+   - Tine / Logseq 原生不支持跨图谱渲染 `((uuid))`。`blockRef --file`、`blockNote`（含 `--summary`）与 `blockCheck` 只按**文件所属图谱**解析。
+   - 缺失 UUID 若存在于其他已加载图谱，工具只会附加文字提示（`blockCheck` JSON 中 `crossGraphHints` 的 `lineNumber` 为 **1-based** 行号）。**不要把跨库提示误当成本库有效引用**，如实告知用户它不会在当前笔记库中渲染，也**严禁跨图谱写入 `((uuid))`**。
+5. **独立缓存与别名去重**：
+   - 默认缓存已改为按图谱独立存放在 `~/.cache/bri/graphs/<hash>.json`（基于 `realpath` 去重，自动合并 Android 的 `/sdcard` 与 `/storage/emulated/0` 别名）。
+   - 显式传入 `--cache <file>` 时，单图谱仍直接读写 `<file>`，多图谱自动派生 `<name>-<hash>.json`。
+6. **备份与校验必须对齐所属图谱**：
+   - 多库下改某篇笔记时，4.6.1 的 `.rikkahub-backup/` 目录、修改的目标文件以及 `blockCheck` 的 `--root` / `--graph` 必须指向**同一个所属图谱**。
 
 ---
 
@@ -572,7 +603,7 @@ MCP 工具的全名形如 `mcp__服务器名__工具名`。本机装了 `Keenabl
 
 - **规则 10 · 笔记引用必须走 RikkaHub-block-reference-interpreter**：读到 `((uuid))` 或 `{{embed ((uuid))}}` 时，必须先用
   RikkaHub-block-reference-interpreter skill 展开再理解。不要凭上下文猜测被引用的内容，也不要把 UUID 当成正文。
-  工具报「不存在」时，如实说明该引用已失效，不要编造。
+  工具报「不存在」时，如实说明该引用已失效，不要编造。多图谱下若工具提示某 UUID 存在于其他图谱，如实告知用户它不会在当前笔记库中渲染，不要误当成本库有效引用，也**严禁跨图谱写入 `((uuid))`**。
 
 - **规则 11 · 参考范围限定 pages/**：讨论中引用的笔记**只能来自 `pages/`**。
   `assets/`、`logseq/`、`journals/`、`.verysync/`、`.github/`、`.rikkahub-backup/`

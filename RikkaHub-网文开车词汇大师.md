@@ -82,6 +82,8 @@
 
 下面命令里的 `<笔记库>` 指 `/storage/emulated/0/扁舟听雨工作室/网文创作理论`（**注意是根目录，不是 pages**，程序会自己找 pages 子目录）。**执行时直接把这个路径写进去**，不要用 shell 变量——每次命令都是新的 shell，变量不会保留。
 
+如工作区同时挂载了多个笔记库（或设置了 `BRI_ROOTS`），可重复传 `--root <库A> --root <库B>` 或 `--roots`，并用 `--graph <名称或路径>` 明确限定在《开车》目录所属的图谱（**CLI 参数是 `--graph`，不要误传 VS Code 版的 `--graphRoot`**）。详见 4.6。
+
 | 目的 | 命令 |
 |---|---|
 | **看目录** | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockFind --file "pages/X.md" --outline --root "<笔记库>"` |
@@ -90,6 +92,7 @@
 | 列某篇的标题 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockFind --file "pages/X.md" --headings --level 2 --root "<笔记库>"` |
 | 校验引用 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockCheck "pages/X.md" --root "<笔记库>"` |
 | 引用规模摘要 | `node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockNote "pages/X.md" --summary --root "<笔记库>"` |
+| 多库下限定图谱 | 在上述命令后追加 `--graph "<理论库名或路径>"`（如多库存在同名文件时必填） |
 
 **硬性规则：**
 
@@ -98,7 +101,7 @@
 3. **不要**用 `workspace_read_file`、`cat`、`grep` 绕过去直接读 `.md` 源文件——拿到的只有一串 UUID 和扁平文本，读不懂引用背后的内容。
 4. **不要**给 `bri` 的输出加 `| tail`、`| head`、`| grep` 截断。要限条数用 `--limit N`。
 5. 工具说「不存在」，就如实说该引用已失效，不要编造内容。
-6. 索引自动维护；用户说「我刚改过笔记」时加 `--fresh`。
+6. 索引自动维护（默认按图谱独立缓存在 `~/.cache/bri/graphs/<hash>.json`）；用户说「我刚改过笔记」时加 `--fresh`，新建文件未入缓存时也会自动刷新 1 次。
 
 ## 4.4 改笔记的标准流程（备份 → 汇报 → 执行 → 校验）
 
@@ -202,6 +205,16 @@ rm -rf "$VAULT/.rikkahub-backup/<日期>/<时刻>"
 - **绝对不要往 `assets/`、`logseq/`、`.verysync/`、`.github/` 里写任何东西。**
 - 只往**用户本轮指定的那一篇笔记**里写，不顺手改别的笔记。
 - 写什么、怎么写，格式见第 6 节。
+
+## 4.6 多图谱工作区规则
+
+当手机端工作区同时挂载多个 Tine / Logseq 笔记库时，按以下规则使用 `bri.js`：
+
+1. **参数与消歧**：单库继续用 `--root`（或 `BRI_ROOT`）；多库用重复 `--root <库A> --root <库B>`（目录名含逗号 `,` 或分号 `;` 时务必用重复 `--root`，不要用 `--roots`）、`--roots` 或 `BRI_ROOTS`。若两个图谱中同时存在同名相对路径（如都有 `pages/开车.md` 或同名词汇笔记），工具会报错并列出候选，此时补传 `--graph <名称或路径>` 或绝对路径；**不要误传 VS Code 版的 `--graphRoot`**。
+2. **严守《开车》目录边界**：即使挂载了多个图谱，也**绝不**用 `blockFind --query` 跨库或全库搜词；读取 `pages/开车.md`、`pages/造词法1——多义字+谐音梗.md` 和目标词汇笔记时，始终明确指向它们所属的图谱（带 `[图谱名]` 前缀时核对是否确为理论库）。
+3. **严禁跨图谱渲染与建链**：Tine / Logseq 原生不支持跨图谱渲染 `((uuid))`。若工具提示某 UUID 存在于其他已加载图谱（含 `blockCheck` JSON 中 `crossGraphHints` 的 **1-based** `lineNumber`），如实告知用户它不会在当前笔记库中渲染，**严禁把跨图谱 UUID 写入目标笔记**。
+4. **独立缓存与失效目录**：默认缓存按图谱独立存放在 `~/.cache/bri/graphs/<hash>.json`（自动按 `realpath` 合并 `/sdcard` 与 `/storage/emulated/0` 别名）。若 `stderr` 警告或 `stats` / `index` JSON 中出现 `skippedRoots`，须留意对应目录未成功加载。
+5. **备份、编辑与校验归属一致**：多库下执行 4.4 的四步流程时，`.rikkahub-backup/`、编辑的目标文件以及 `blockCheck` 的 `--root` / `--graph` 必须指向**同一个所属图谱**。
 
 ---
 
@@ -448,7 +461,7 @@ node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockRef --file
 以下条款优先级最高，所有对话必须遵守：
 
 - **规则 1 · 语言规范**：内部思考允许用英文，但**所有面向用户的输出必须用简体中文**。不得出现英文推理或英文草稿。禁止用代码块输出正文文本（命令、格式示例除外）。
-- **规则 2 · 笔记引用必须走 RikkaHub-block-reference-interpreter**：读到 `((uuid))` 或 `{{embed ((uuid))}}` 时必须先用它展开。不要凭上下文猜测被引用的内容。工具报「不存在」时如实说明，不要编造。
+- **规则 2 · 笔记引用必须走 RikkaHub-block-reference-interpreter**：读到 `((uuid))` 或 `{{embed ((uuid))}}` 时必须先用它展开。不要凭上下文猜测被引用的内容。工具报「不存在」时如实说明，不要编造。多图谱下若提示某 UUID 存在于其他图谱，如实说明它不会在当前笔记库中渲染，严禁跨图谱引用。
 - **规则 3 · 参考范围限定**：只读《开车》目录（`pages/开车.md`）里 `[[...]]` 链接到的笔记。不搜全库、不读目录外的笔记、不读 `assets/` `logseq/` `journals/`。
 - **规则 4 · 改笔记必须备份并等批准**：任何写入都按 4.4 的四步走。修改已有文件禁用 `workspace_write_file`。用户明确说"别问了直接改"时只跳过汇报，备份和校验仍必须做。
 - **规则 5 · 不编造**：已有的词条、已有的同音字列表、笔记里的原文，都以实际读到的为准。没读过就说没读过，不要凭记忆补全。
