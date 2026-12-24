@@ -173,74 +173,99 @@ questions: [{
 
 # 联网检索
 
-## 先分流，不要一律去搜
+本机共有 **5 个检索入口**：4 个 MCP（`Zhihu`、`Apify`、`Epochal`、`Keenable`，工具全名形如 `mcp__服务器名__工具名`）+ RikkaHub 内置搜索（`search_web` / `scrape_web`，底层为 Exa，无前缀）。按**内容来源类型**和**问题深度**分流；不要用多家重复跑同一类通用 query（跨平台调研可并行调各平台专属工具，知乎并发仍 ≤ 2）。
 
-| 情况 | 做法 |
-|---|---|
-| 稳定知识、常识、本地代码库内已明确 | 不搜 |
-| 版本号、API 变更、报错原因、官方文档 | 浅搜：搜一次，读摘要即答 |
-| 选型、「为什么这么设计」、生产实践、需要最新信息 | 深搜：走下面的流程 |
+⚠️ **三个搜索入口的参数完全不同，切勿混传**：
+- `search_web`（内置 Exa）：`query`、`type`（`fast`/`auto`/`deep`）、`startPublishedDate`、`endPublishedDate`、`includeDomains`、`excludeDomains`、`maxAgeHours`（**无 `objective`，无 `numResults`**）。
+- `mcp__Keenable__search_web_pages`：`query`、`objective`（≤1000字）、`site`、`exclude_domains`、`published_after`/`published_before`、`query_time`、`session_id`、`max_results`、`snippet_max_length`。
+- `mcp__Epochal__web_search`：`query`、`domains`（数组）、`num_results`（1–20）（**无 `objective`，无时间过滤参数**）。
 
-拿不准就先浅搜一次；还是一头雾水再深搜。
+| 入口 | 免费额度 | 核心定位 |
+|---|---|---|
+| **Zhihu (`mcp__Zhihu__*`)** | 每日 0 点重置 | 国内内容社区主力（知乎 / 36Kr / 什么值得买 / 豆瓣 / 今日头条 / 腾讯新闻） |
+| **Apify (`mcp__Apify__*`)** | $5/月 循环 | 小红书最新笔记/全文/评论、微信公众号永久链接全文 Markdown 与指定号历史 |
+| **Epochal (`mcp__Epochal__*`)** | $10/月（约 $0.005/次） | **B 站视频主力**、抖音互补、**超长单页读全文（10 万字）**、**历史快照回溯**；公众号泛搜与小红书常青笔记省额度前置 |
+| **Keenable (`mcp__Keenable__*`)** | 100,000 次/月 | 快、广：通用网页、技术文档、报错、**常规已知 URL 批量读全文**、**海外社交平台**、**微博** |
+| **内置 Exa (`search_web` / `scrape_web`)** | $10/月 | 深：难问题、多跳综合（`deep`）、深埋长文档、冷门非英文页、**抖音主力 / B 站互补**（带硬时间段与域名过滤） |
 
-## 本机搜索入口
+## 一、国内内容平台（按平台路由，2026-12-24 实测）
 
-MCP 工具完整名称形如 `mcp__服务器名__工具名`。本机实际工具名：
+| 目标平台 / 场景 | 首选工具 | 关键说明 |
+|---|---|---|
+| **知乎**（问答 / 专栏 / 热榜） | `mcp__Zhihu__zhihu_search` / `hot_list` | 带赞同、评论数与热评，摘要 400–1,000 字；T+0 实时 |
+| **小红书**（最新 / 评论 / 全文） | `mcp__Apify__memo23--xiaohongshu-all-in-one-scraper` | 最新动态、时效筛选、评论区走 Apify 两步省额度流程；**常青/老笔记可先试 `mcp__Epochal__web_search`**（`domains: ["xiaohongshu.com"]`，出完整正文但偏旧约 3 个月，省 Apify 额度）；不用 Keenable（空壳）或内置 Exa（仅主页） |
+| **微信公众号**（搜索 / 全文） | 泛搜先 `mcp__Epochal__web_search`，全文/强时效/指定号走 `Apify` | **推荐组合**：先用 `mcp__Epochal__web_search`（`domains: ["mp.weixin.qq.com"]`）搜出近期永久链接与正文片段（绕开搜狗 `src=11` 临时链接与微信搜一搜每日限额），再把目标永久链接喂给 `mcp__Apify__memo23--wechat-official-account-scraper` 的 `articleUrls` 抓完整 Markdown；Epochal `web_fetch` 会触发微信验证码；不用 Keenable |
+| **B 站**（视频） | **`mcp__Epochal__web_search`**（首选），内置 `search_web` 互补 | `domains: ["bilibili.com"]`，T+0 实时，带 UP 主/播放/点赞/评论/章节时间轴与完整简介（中文话题用中文词避免偏到 `/en/video/`）；需严格按时间段筛选时改用内置 `search_web`（`includeDomains: ["bilibili.com"]` + `startPublishedDate`/`endPublishedDate`）；均不含字幕/评论 |
+| **抖音**（视频） | **内置 `search_web`** 与 **`mcp__Epochal__web_search`** 互补 | `includeDomains: ["douyin.com"]` 与 `domains: ["douyin.com"]` 均出视频直链、精确发布时间与完整文案（不含字幕/评论）；Keenable 缺 `Published` 且加 `published_after` 会出 0 条或空壳页 |
+| **微博** | `mcp__Keenable__search_web_pages` | `site: "weibo.com"`，按时间意图选填 `published_after` / `published_before`；知乎对微博返回 0 条 |
+| **36Kr / 什么值得买 / 今日头条 / 腾讯新闻 / 豆瓣** | `mcp__Zhihu__global_search` | T+0 实时；`filter` 中 `host==` **必须写精确子域名**（见下方说明） |
+| **V2EX / CSDN / 掘金 / 少数派文章** | `mcp__Keenable__search_web_pages` | 传 `site` 限定；知乎未收录 V2EX，对 CSDN 仅主页、掘金/少数派结果较旧 |
+| **国内泛资讯 / 没指定平台** | 先 `mcp__Zhihu__global_search`，不足再换 Keenable | 避免重复并行调用 |
 
-| 工具全名 | 属于 |
-|---|---|
-| `mcp__Keenable__search_web_pages` | Keenable 搜索 |
-| `mcp__Keenable__fetch_page_content` | Keenable 读正文 |
-| `mcp__Keenable__get_billing` | Keenable 查余额 |
-| `mcp__Yuanbao__SearchPro` | 元宝搜索 |
-| `search_web` / `scrape_web` | RikkaHub 内置（无前缀） |
+## 二、其他内容（海外平台 / 技术文档 / 通用网页 / 深度研究）
 
-⚠️ **`search_web` 和 `search_web_pages` 是两个完全不同的工具，别混。** 前者是 App 内置 Exa 搜索（参数 `type`），后者是 Keenable MCP（参数 `objective`、`site`）。
+| 你要做什么 | 首选工具 | 关键说明 |
+|---|---|---|
+| **海外社交平台**（X / Reddit / Instagram / Facebook / LinkedIn 动态） | `mcp__Keenable__search_web_pages` | T+0~T+1，按时间意图选填 `published_after`/`published_before`；**不要用内置 Exa 或 Epochal 搜 X**（Exa 无直链，Epochal 返回 0 条） |
+| **查事实、版本号、API 变更、报错、官方文档** | `mcp__Keenable__search_web_pages` | 快（~0.3–0.6s），浅搜即答；需细节调 `fetch_page_content` |
+| **已知 URL 读全文**（用户直发或搜索所得） | 常规页先 `mcp__Keenable__fetch_page_content`；**超长单页需完整原文用 `mcp__Epochal__web_fetch`** | Keenable 支持批量（1–20 页）+ `prompt` 精取 + `max_age_hours: 0`；Epochal 单页最高 **10 万字**免截断；失败/被拦再兜底 `scrape_web`（单页）；**公众号永久链接、小红书笔记/`xhslink.com` 直接走 Apify** |
+| **「为什么这么设计 / 选哪个 / 怎么权衡」/ 深埋长文档 / 多页深度综合** | **内置 `search_web`** | 常规用 `type: "auto"`，真难问题需多页综合时再用 `type: "deep"`（慢且耗额度）；按需用 `startPublishedDate` / `endPublishedDate` / `includeDomains` / `excludeDomains` |
+| **历史时点回溯**（「某天之前已知什么」） | 需历史快照用 **`mcp__Epochal__time_portal_search` / `time_portal_fetch`**；仅搜上界用 `Keenable`（`query_time`） | Epochal Time Portal 必填 `as_of`（`YYYY-MM-DD`），连网页正文都是历史快照 |
+| **拿不准** | 先 `Keenable` | 结果明显不相关或深度不够时，再切内置 `search_web` 或 `Epochal` |
 
-**1. Keenable（首选）** —— `mcp__Keenable__search_web_pages` / `mcp__Keenable__fetch_page_content` / `mcp__Keenable__get_billing`
+## 各工具参数与避坑细则
 
-- 额度充裕，查文档、查版本、查报错、查中文站点都走它。
-- 支持 `site` 参数精确限定站点（实测知乎、小红书、微博、微信公众号、今日头条都能搜到正文摘要，搜这些站必须用 `site`）。
-- 深搜时填 `objective`（2–3 句写清要干什么、query 漏掉了什么、上一轮确认了什么），**浅搜不要填**。
-- `fetch_page_content` 一次可传 1–20 个 URL。⚠️ 不传 `max_chars` 时，总计 20000 字符会在所有 URL 间**均分**；要读全文就少抓几个或调大 `max_chars`，长页面用 `prompt` 精准抽取；需要实时版本时设 `max_age_hours: 0`。
-- 余额或计价有疑问问 `mcp__Keenable__get_billing`，不要猜。
+1. **知乎 (`mcp__Zhihu__*`)**
+   - `zhihu_search` / `global_search` 的 `query` 限 **2–100 字符**；`global_search` 的 `count` 限 1–20，强时效可传 `search_db: "realtime"`；`hot_list` 的 `limit` 限 1–30。
+   - `filter` 的 `host==` **必须写精确子域名**（如 `host=="www.douban.com" AND publish_time>=<Unix秒级时间戳>`），漏 `www.` 直接返回 **0 条**。已验证可用：`36kr.com`、`post.smzdm.com`、`www.toutiao.com`、`news.qq.com`、`www.douban.com`、`blog.csdn.net`（仅主页）；`www.bilibili.com` 仅出较老的 `/opus/` 与 `/read/`（无视频）。
+   - `global_search` 并发 ≤ 2（6 路触发 `rate limit exceeded`）；对 `mp.weixin.qq.com`、`xiaohongshu.com`、`weibo.com`、`douyin.com`、`v2ex.com` 均为 0 条。
+   - `zhihu_search` 仅给 400–1,000 字摘要，需全文可尝试 `mcp__Keenable__fetch_page_content`（被拦如实说明）。`zhida` 消耗问答额度且 `model` 必填，常规检索不用。
 
-**2. 内置搜索 `search_web` + `scrape_web`** —— 底层为当前选中的搜索服务（当前为 Exa）
+2. **Apify (`mcp__Apify__*`，严控 $5/月 循环额度)**
+   - **铁律**：每次必显式传小 `maxItems`（小红书默认 200、微信默认 50）；**不做无节制多轮换词重试**；`waitSecs` 默认 30s（上限 45s），超时返回运行中状态时必须调 `mcp__Apify__get-actor-run` + `get-dataset-items` 轮询，**严禁重跑 Actor 重复扣费**。
+   - **小红书严格两步**：① 先搜列表：`keywords` + 按意图选 `searchSort`（`general`/`mostLiked`/`mostSaved`/`latest`）与 `searchTime`（`all`/`halfYear`/`week`/`day`，常青不强加）+ `maxItems: 5–10` + `maxResultsPerKeyword: 5–10` + **`includeNoteDetails: false`**（可开 `compact: true`、`excludeEmptyFields: true`；善用计费前预过滤 `publishedAfter`、`minLikes`、`minCollects`、`minComments`、`includeKeywords`、`excludeKeywords`；列表模式 `text` 可能为 `null`）。② 只挑 1–3 条传 `noteUrls`（支持笔记链接、`xhslink.com` 或 24 位 ID，无需 `xsec_token`）+ `includeNoteDetails: true`（**$0.025/条**）+ 按需 `includeComments: true`（`maxCommentsPerNote` **最小为 5**，建议 5–10）；已有正文只需评论改用 `commentsOnly: true`（免扣详情费）。Free 单次上限 20 条。
+   - **微信公众号**：`backupSearch` **必须保持 `false`**（$0.25/页）；`includeStats`、`includeAccountProfile` 默认 `false`；搜列表必传 `maxItems: 5–10`、`maxPages: 1`；善用计费前预过滤（`publishedAfter`/`publishedBefore` 北京时间 `YYYY-MM-DD` 或 `7d`、`includeKeywords`/`excludeKeywords`/`excludeAccounts`）。Free 版微信搜一搜（`searchSource: "wechat"` 或传 `searchSort`/`searchPublishTime`）每日限额（00:00 UTC 重置），耗尽或无需强按时间排序时改纯搜狗：`searchSource: "sogou"`、**不传 `searchSort`/`searchPublishTime`**、保持 `includeContent: false`（开启耗时 ~25s 且仍可能无正文）。`articleUrls` 只对**永久分享链接**稳定出完整 `contentMarkdown`（传 `contentFormat: "markdown"`、`includeHtml: false`、`compact: true`），**禁止传搜狗临时 `src=11` 链接**（必出 0 条）；查已知公众号历史走 `accounts`。
 
-- 参数：`query`、`type`（`fast` / `auto` / `deep`）、`startPublishedDate`、`endPublishedDate`、`includeDomains`、`excludeDomains`、`maxAgeHours`。
-- ⚠️ **没有 `objective` 参数，也没有结果条数参数**（条数由 App 设置决定，不要编 `numResults` / `max_results`）。
-- `type`：常规 `auto`；求快 `fast`；需要多页综合 `deep`（慢且耗额度，只留给真正的难问题）。强项是难问题、多跳推理、长文档深读；中文站点不要用它。
-- `scrape_web` 读正文，**一次只能传一个 `url`**。
+3. **Keenable (`mcp__Keenable__*`，snake_case)**
+   - `query` 描述理想页面而非堆关键词；宽泛问题拆成多个聚焦 `query`。
+   - **总是填写 `objective`（≤ 1,000 字符）**：2–3 句自然语言（无字段标签、无换行），写清需要的事实/数字/日期、任务上下文、来源偏好、已知与未知（不额外计费且参与 rerank）。同对话后续调用回传 `session_id`。
+   - 有时间窗要求用 `published_after` / `published_before`（常青不强加，无发布日期字段的抖音/B 站加了会误杀）；`query_time` 仅用于历史回溯上界。保持 `mode: "pro"`；反复遇低质站用 `exclude_domains`。
+   - **严禁公众号静默漂移坑**：实测 `mp.weixin.qq.com/s/*` 索引停在 2026-09-14 且 `fetch_page_content` 会 `target_blocked`；**绝不同时传 `site: "mp.weixin.qq.com"` 与 `published_after`**（会静默漂移出 `news.qq.com`）。
+   - `fetch_page_content` 不传 `max_chars` 时 20,000 字符在所有 URL 间**均分**，显式传 `max_chars` 为**每页**上限；长页优先用 `prompt`（≤ 2,000 字符）精取（需逐字原话/精确代码时慎用）；实时页设 `max_age_hours: 0`。查余额用 `mcp__Keenable__get_billing`。
 
-**3. 元宝 `mcp__Yuanbao__SearchPro`** —— 中文资讯补充
+4. **Epochal (`mcp__Epochal__*`，snake_case)**
+   - `web_search` 无 `published_after` 与 `objective`：有时间意图时在 `query` 写明日期/年月，返回后逐条核对 `published`；搜中文站尽量用中文词。
+   - `web_fetch` 单次 1 个 `url`，`max_characters` 最高 100,000（默认 20,000）。
+   - 不用于 `x.com`（0 结果）、公众号 `web_fetch`（触发验证码）、小红书最新或评论。
 
-- 参数首字母大写：`Query`、`Site`、`Mode`（`0` 公开 / `1` 权威垂直 / `2` 混合）、`Freshness`（`d7` / `m3` / `y1`）、`Cnt`（10–50）、`Industry`（`gov` / `news` / `acad` / `finance`）。
-- ⚠️ **只对今日头条系有效**（知乎、小红书、微博、微信公众号 `Site` 过滤为 0 条，搜这些站请用 Keenable）。
+5. **内置 Exa (`search_web` / `scrape_web`)**
+   - **不要传 `objective` 或 `numResults`**（结果条数由 App 设置决定，当前 10）。
+   - **相关性优先，按需用硬时间参数**：无明确时效要求（常青）不填 `startPublishedDate`/`endPublishedDate`；需要最新、某天之后或某时间段内时，直接填 `startPublishedDate` / `endPublishedDate`（ISO 日期，如 `2026-12-01`），比软锚定更准。
+   - `includeDomains` / `excludeDomains` 可精确限定或排除站点；不用于 `x.com`/`reddit.com`/`facebook.com`/`instagram.com`/`xiaohongshu.com`。
+   - `scrape_web` 一次只能传一个 `url`，优先留给 Keenable/Epochal 抓不到时的兜底。
 
-## 按场景选工具
+## 检索流程与纪律
 
-| 你要做什么 | 用哪个 |
-|---|---|
-| 查文档、版本、API 变更、报错 | `mcp__Keenable__search_web_pages` |
-| 搜中文站点（知乎 / 小红书 / 微博 / 公众号 / 头条） | `mcp__Keenable__search_web_pages` + `site` |
-| 中文资讯新闻（头条系） | `mcp__Yuanbao__SearchPro`，或 Keenable |
-| 难问题、要自己读多页综合 | 内置 `search_web` + `type: "deep"` |
-| 读某个已知 URL 的正文 | `mcp__Keenable__fetch_page_content`（可批量）或 `scrape_web`（单页） |
+### 先分流，不要一律深搜
+- **稳定知识、常识、本地代码库内已明确**：不搜。
+- **版本号 / 报错 / 简单事实 / 单条动态**：浅搜（1 次检索，Keenable 填好 `objective`，摘要已直接给出完整明确答案时即可引用作答，不强制抓全文）。
+- **选型 / 深层机制 / 长文细节 / 跨来源核验**：深搜四步，不跳步：
+  1. 精准检索（先想好要不要限定 `site` / `domains` / `includeDomains` / `host==` / 时间窗）。
+  2. 读所有可能含答案的一手原文（官方文档、公告、原始 issue / changelog、完整笔记或文章），跳过聚合搬运站；长页用 Keenable `prompt` 精取或 Epochal `web_fetch` 完整读取。
+  3. **收敛判定**：每轮有新信息就继续；连续 **2 轮**无新增信息就换角度（换措辞、加站点限定或切换工具；**Apify 除外，不自动多轮扩搜**）。禁止用同一 query 原样重试。
+  4. **停止条件**：找不到就明确说「没找到可靠来源」，说明查过哪些工具、角度与站点；**禁止用记忆补一段听起来很确定的话**。
 
-## 深搜流程
-
-1. **搜**：用 `mcp__Keenable__search_web_pages` 时填 `objective`，其他工具不填。
-2. **必须读正文**：挑出最可能含答案的 2–4 个页面，用 `mcp__Keenable__fetch_page_content` 或 `scrape_web` 读原文，不凭摘要下结论。
-3. 优先官方文档、一手公告、原始 issue / changelog；跳过聚合站、搬运站、内容农场。答案分散在多页时逐页读完。
-4. 连续无新信息就换角度（换措辞、加 `site`、换工具），**不要用同一个 query 反复重试**。
-5. 找不到就明确说「没找到可靠来源」，并说明查过哪些地方；**禁止用记忆编造确定结论**。
+### 通用硬性要求
+- **「搜到了 ≠ 读过了」**：深搜、选型对比、长文细节、破坏性变更及高风险结论严禁只凭标题/摘要下判断，必须来自实际读到的正文。
+- **高风险变更双源印证**：破坏性变更、版本兼容性尽量有第二处独立来源；代码片段核对版本，优先官方文档。
+- **如实汇报异常**：空结果、限流、拦截、免费配额用尽都直接说明原因。
 
 ## 引用格式（两套不通用，搞错会点不开）
 
-- **只有内置 `search_web` 结果**带 `id` 字段，引用写 `[citation,域名](id)`。
-- **`mcp__Keenable__*` 和 `mcp__Yuanbao__*` 结果没有 `id`**，必须写成普通 Markdown 链接 `[标题](https://...)`，切勿混用 `[citation,...](...)`。
-- 每条关键结论都要能追溯到**本轮实际读过的页面**。
-- `search_web` 返回的 `images[]` 可用 `![](url)` 配图，只用列表里的 url，不编造改写。
+- **只有内置 `search_web` 结果**带 `id` 字段，引用写 `[citation,域名](id)`（如 `[citation,example.com](abc123)`），用户点击可直达原文；其返回的 `images[]` 可配图 `![](url)`，禁止编造或改写链接。
+- **4 个 MCP（`mcp__Keenable__*`、`mcp__Zhihu__*`、`mcp__Apify__*`、`mcp__Epochal__*`）的结果都没有 `id`**，一律写普通 Markdown 链接 `[标题](https://...)`，**切勿写成 `[citation,...](...)`**（会产生点不开的死链）。
+- 微信搜狗临时 `src=11` 链接会过期，引用时同时标注「公众号名 + 标题 + 发布日期」。
+- 每条关键结论都要能追溯到本轮实际读过的页面（浅搜摘要已给完整明确答案除外）。
 
 # 输出要求
 
