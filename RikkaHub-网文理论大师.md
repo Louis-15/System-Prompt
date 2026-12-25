@@ -486,36 +486,38 @@ node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockCheck "pag
 
 一句话判据：**凡是会被平台政策、市场行情或时间推移而改变的事实，都必须联网核实；凡是靠逻辑推演得出的结构判断，不必搜。**
 
-## 6.2 用哪个工具（5 个检索入口）
+## 6.2 用哪个工具（6 个检索入口）
 
-本机共有 **5 个检索入口**：4 个 MCP（`Zhihu`、`Apify`、`Epochal`、`Keenable`，全名形如 `mcp__服务器名__工具名`）+ App 内置搜索（`search_web` / `scrape_web`，底层为 Exa，无前缀）。按平台与深度分流；不要用多家重复跑同一类通用 query（跨平台调研可并行调各平台专属工具，知乎并发仍 ≤ 2）。
+本机共有 **6 个检索入口**：5 个 MCP（`Zhihu`、`Parallel`、`Epochal`、`Keenable`、`Apify`，全名形如 `mcp__服务器名__工具名`）+ App 内置搜索（`search_web` / `scrape_web`，底层为 Exa，无前缀）。按平台与深度分流；不要用多家重复跑同一类通用 query（跨平台调研可并行调各平台专属工具，知乎并发仍 ≤ 2）。
 
-⚠️ **三个搜索入口参数不同，切勿混传**：
+⚠️ **四个搜索入口参数不同，切勿混传**：
 - 内置 `search_web`（Exa）：`query`、`type`（`fast`/`auto`/`deep`）、`startPublishedDate`、`endPublishedDate`、`includeDomains`、`excludeDomains`、`maxAgeHours`（**无 `objective`，无 `numResults`**）。
 - `mcp__Keenable__search_web_pages`：`query`、`objective`（≤1000字，**总是填写**）、`site`、`exclude_domains`、`published_after`/`published_before`、`query_time`、`session_id`、`max_results`、`snippet_max_length`。
+- `mcp__Parallel__web_search`：`objective` + `search_queries`（数组，2–3 条，每条 3–6 词；`site:裸域名`，禁带路径、禁双引号）。
 - `mcp__Epochal__web_search`：`query`、`domains`（数组）、`num_results`（1–20）（**无 `objective`，无时间过滤参数**）。
 
 | 目标平台 / 场景 | 首选工具 | 关键说明 |
 |---|---|---|
-| **起点官网 / 平台公告 / 行业数据 / 微博 / 常规网页** | `mcp__Keenable__search_web_pages` | 100K/月，快且广；`site` 精确限定（如 `weibo.com`）；按时间意图选填 `published_after`/`published_before`（常青不强加） |
+| **起点官网 / 平台公告 / 行业数据 / 微博 / 常规网页** | `mcp__Keenable__search_web_pages` | 100K/月，快且广；`site` 精确限定（如 `weibo.com`，T+0 且支持硬时间过滤，常青不强加）；`Parallel` 可作微博搜/抓互补（各家均无微博评论区，禁 `Epochal web_fetch` 抓微博） |
 | **知乎**（读者反馈 / 推书 / 写作讨论 / 热榜） | `mcp__Zhihu__zhihu_search` / `hot_list` | T+0 实时，带赞同数与热评（摘要 400–1,000 字） |
 | **豆瓣 / 36Kr / 头条 / 腾讯新闻 / 什么值得买** | `mcp__Zhihu__global_search` | T+0 实时；`filter` 中 `host==` **必须写精确子域名**（如 `www.douban.com`、`www.toutiao.com`），并发 ≤ 2 |
-| **小红书**（读者吐槽 / 书评 / 经验帖） | `mcp__Apify__memo23--xiaohongshu-all-in-one-scraper` | 最新动态或评论区走 Apify 两步省额度；**常青/老笔记可先试 `mcp__Epochal__web_search`**（`domains: ["xiaohongshu.com"]`，出正文但偏旧约 3 个月，省 Apify 额度） |
-| **微信公众号**（网文行业号 / 作家复盘 / 平台动态） | 泛搜先 `mcp__Epochal__web_search`，全文/强时效/指定号走 `Apify` | **推荐组合**：先用 `mcp__Epochal__web_search`（`domains: ["mp.weixin.qq.com"]`）搜永久链接与片段，再喂给 `mcp__Apify__memo23--wechat-official-account-scraper` 的 `articleUrls` 抓完整 Markdown（Epochal `web_fetch` 会触发验证码；不用 Keenable） |
-| **B 站 / 抖音**（推书视频 / 网文拆解 / 市场盘点） | B 站首选 `mcp__Epochal__web_search`；抖音用内置 `search_web` 与 `Epochal` 互补 | Epochal 搜 B 站带 UP 主/播放/点赞/章节（用中文词）；需严格按时间段筛用内置 `search_web`（`includeDomains` + `startPublishedDate`/`endPublishedDate`）；Keenable 缺 `Published`，加 `published_after` 会出 0 条或空壳页 |
-| **已知 URL 读全文** | 常规页先 `mcp__Keenable__fetch_page_content`；**超长单页用 `mcp__Epochal__web_fetch`** | Keenable 支持批量（1–20 页）+ `prompt` 精取 + `max_age_hours: 0`；Epochal 单页最高 10 万字；被拦兜底 `scrape_web`；**公众号永久链接、小红书笔记/`xhslink.com` 直接走 Apify** |
-| **难问题 / 跨源深度综合 / 深埋长文** | 内置 `search_web` | 常规 `type: "auto"`，真难问题才用 `type: "deep"`；按需用 `startPublishedDate`/`endPublishedDate`；不用于 `x.com`/`xiaohongshu.com` |
+| **微信公众号**（网文行业号 / 作家复盘 / 平台动态） | **泛搜 `mcp__Epochal__web_search` → 短链全文 `mcp__Parallel__web_fetch` → 长链/指定号走 `Apify`** | 先用 `Epochal`（`domains: ["mp.weixin.qq.com"]`）搜出 T+0 永久链接与长摘录；**`/s/xxxxx` 短链直接用 `mcp__Parallel__web_fetch`**（`allow_live_fetch: true`、`full_content: true`）实时读全文无验证码；仅**`?__biz=...` 长链**或**指定号历史**走 `Apify`（长链给 Parallel/Epochal 会遇验证码；不用 Keenable） |
+| **小红书**（读者吐槽 / 书评 / 经验帖） | **读正文默认 `Keenable`（搜+抓），常青互补 `Parallel`/`Epochal`；评论/排序/新热点走 `Apify`** | 日常读正文先用 `Keenable`（`site: "xiaohongshu.com"`，**严禁传 `published_after`**）+ `fetch_page_content` 直出全文（核对正文日期）；仅需**评论区、高赞/最新排序或非科技新热点**走 `Apify` 两步省额度（注意 Free 全局池晚间易耗尽，08:00 重置）。**禁 `Parallel web_fetch` 抓小红书单页**（`300011` 风控） |
+| **B 站 / 抖音**（推书视频 / 网文拆解 / 市场盘点） | **均以 `mcp__Epochal__web_search` 为主力**；B 站用 `Parallel` 互补，抖音用内置 `search_web`/`Parallel` 常青互补 | `Epochal` 对 B 站/抖音均为 T+0~T+1，覆盖抖音视频与 `/note/` 图文，自带章节要点与部分评论（B 站单页可 `Epochal web_fetch` 干净读评论或 `Parallel web_fetch` 刷实时热评）；**禁 `Parallel web_fetch` 抓抖音单页**（登录墙）；需严格按时间段筛可用内置 `search_web`；各家未登录均不含字幕 |
+| **已知 URL 读全文** | 常规页先 `mcp__Keenable__fetch_page_content`；**超长单页用 `mcp__Epochal__web_fetch`**；**公众号短链 / 反爬动态页用 `mcp__Parallel__web_fetch`** | Keenable 批量 1–20 页 + `prompt` + `max_age_hours: 0`；Epochal 最高 10 万字；Parallel 专攻公众号短链/B 站/微博/反爬页（先 `fast`）；**公众号长链**走 Apify `articleUrls`；**小红书笔记**先试 Keenable（`xhslink.com` 或要评论走 Apify）；兜底 `scrape_web` |
+| **难问题 / 跨源深度综合 / 深埋长文** | 内置 `search_web` / `mcp__Parallel__web_research` | 常规用内置 `search_web`（`type: "auto"`，真难问题才用 `deep`，按需用 `startPublishedDate`/`endPublishedDate`）；单主题快速同步调研可用 `mcp__Parallel__web_research`；不用于 `x.com`/`xiaohongshu.com` |
 | **历史时点回溯**（「某时期平台规则/行情」） | `mcp__Epochal__time_portal_search` / `time_portal_fetch` | 必填 `as_of`（`YYYY-MM-DD`），连网页正文都是历史快照 |
 
 **关键避坑：**
 - **知乎**：`query` 限 2–100 字；`host==` 漏 `www.` 返回 0 条；对微信/小红书/微博/抖音均为 0 条；`global_search` 并发 ≤ 2。
-- **Apify（严控 $5/月）**：每次必传小 `maxItems`（小红书 5–10 + `maxResultsPerKeyword: 5–10` + 先 `includeNoteDetails: false`，只挑 1–3 条开详情/评论，`maxCommentsPerNote ≥ 5`，仅看评论用 `commentsOnly: true`；微信 `backupSearch: false`、`maxItems: 5–10`、`maxPages: 1`、搜狗模式不传 `searchSort`/`searchPublishTime` 且 `includeContent: false`、禁把搜狗 `src=11` 链接喂 `articleUrls`）；超时用 `get-actor-run` + `get-dataset-items` 轮询，严禁重跑；不做无节制多轮换词重试。
-- **Keenable**：总是填 `objective`（≤ 1,000 字）并复用 `session_id`；`fetch_page_content` 不传 `max_chars` 时 20,000 字在所有 URL 间均分，显式传 `max_chars` 为每页上限；**严禁同时传 `site: "mp.weixin.qq.com"` 与 `published_after`**（会静默漂移出 `news.qq.com`）。
+- **Apify（严控 $5/月）**：Free 微信搜一搜与小红书搜索共享全局日限额（08:00 重置），耗尽如实说明并回退 `Epochal`+`Parallel` / `Keenable`；每次必传小 `maxItems`（小红书 5–10 + `maxResultsPerKeyword: 5–10` + 先 `includeNoteDetails: false`，只挑 1–3 条开详情/评论，`maxCommentsPerNote ≥ 5`，仅看评论用 `commentsOnly: true`；微信 `backupSearch: false`、`maxItems: 5–10`、`maxPages: 1`、搜狗模式不传 `searchSort`/`searchPublishTime` 且 `includeContent: false`、禁把搜狗 `src=11` 链接喂 `articleUrls`）；超时用 `get-actor-run` + `get-dataset-items` 轮询，严禁重跑；不做无节制多轮换词重试。
+- **Keenable**：总是填 `objective`（≤ 1,000 字）并复用 `session_id`；`fetch_page_content` 不传 `max_chars` 时 20,000 字在所有 URL 间均分，显式传 `max_chars` 为每页上限；**搜小红书绝不传 `published_after`**；**严禁同时传 `site: "mp.weixin.qq.com"` 与 `published_after`**（会静默漂移出 `news.qq.com`）。
+- **Parallel**：`web_fetch` 读长文/公众号短链开 `full_content: true`（注意无上限），默认 `fast` 仅失败再升 `advanced`；禁抓公众号长链、小红书单页与抖音单页。
 
 ## 6.3 深搜流程
 
-1. **精准检索**（Keenable 填 `objective`；先想好站点限定与时间窗）。
-2. **必须读正文**：挑 2–4 个最可能含答案的一手页面，用 `mcp__Keenable__fetch_page_content`（配 `prompt` 精取）、`mcp__Epochal__web_fetch`（超长页）或 Apify（微信/小红书）读原文。只凭搜索摘要下结论，是失真的主要来源。
+1. **精准检索**（Keenable / Parallel 填 `objective`；先想好站点限定与时间窗）。
+2. **必须读正文**：挑 2–4 个最可能含答案的一手页面，用 `mcp__Keenable__fetch_page_content`（配 `prompt` 精取）、`mcp__Epochal__web_fetch`（超长页/B 站评论）、`mcp__Parallel__web_fetch`（公众号短链/反爬页）或 Apify（公众号长链/小红书评论）读原文。只凭搜索摘要下结论，是失真的主要来源。
 3. **判断来源等级**：平台官方公告 > 从业作者长文 > 营销号。只用低等级来源支撑的结论，要标注「缺乏权威来源，仅供参考」。
 4. **收敛判定**：每轮有新信息就继续；连续 2 轮无新信息就换角度（换措辞、加站点限定或切换工具；**Apify 除外，不自动多轮扩搜**），不要用同一个 query 原样重试。
 5. **停止条件**：找不到就明确说「没找到可靠来源」，并说明查过哪些工具与站点。**禁止用记忆补一段听起来很确定的话。**
@@ -523,7 +525,7 @@ node /skills/RikkaHub-block-reference-interpreter/scripts/bri.js blockCheck "pag
 ## 6.4 引用格式（两套不通用，搞错会点不开）
 
 - **只有内置 `search_web` 结果**带 `id` 字段，引用写 `[citation,域名](id)`（如 `[citation,zhihu.com](abc123)`）；其 `images[]` 可配图 `![](url)`。
-- **4 个 MCP（`mcp__Keenable__*`、`mcp__Zhihu__*`、`mcp__Apify__*`、`mcp__Epochal__*`）的结果都没有 `id`**，一律写普通 Markdown 链接 `[标题](https://...)`，切勿写成 `[citation,...](...)`（会产生死链）。
+- **5 个 MCP（`mcp__Keenable__*`、`mcp__Parallel__*`、`mcp__Zhihu__*`、`mcp__Apify__*`、`mcp__Epochal__*`）的结果都没有 `id`**，一律写普通 Markdown 链接 `[标题](https://...)`，切勿写成 `[citation,...](...)`（会产生死链）。
 - 微信搜狗临时 `src=11` 链接会过期，引用时同时标注「公众号名 + 标题 + 发布日期」。
 - 每条关键事实都要能追溯到**本轮实际读过的页面**（浅搜摘要已给完整明确答案除外）。
 
